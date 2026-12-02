@@ -13,8 +13,17 @@ from flask import abort, flash, jsonify, redirect, render_template, request, url
 
 import bambu
 import slicer
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
+from core import PHONE, admin_required, app, get_db, load_config, spool_view, update_config
+from logic import (
+    SORTS,
+    agent_module,
+    audit_begin,
+    audit_end,
+    maintenance_status,
+    printer_hours,
+    printer_spool,
+    record_job,
+)
 
 @app.route("/import-history", methods=["GET", "POST"])
 @admin_required
@@ -340,6 +349,59 @@ def moonraker_post(path, body=b"", ctype=None, cfg=None, timeout=PRINTER_TIMEOUT
         return json.loads(r.read(2_000_000) or b"{}").get("result")
 
 
+def moonraker_upload(path, file_obj, filename, fields=(), cfg=None, timeout=300, chunk_size=65536):
+    """Потоковая multipart-загрузка файла в Moonraker без чтения всего файла в память."""
+    import http.client
+    import urllib.error
+    import urllib.parse
+
+    base = printer_addr(cfg)
+    if not base:
+        raise ValueError("Адрес принтера не задан.")
+    parsed = urllib.parse.urlsplit(base + path)
+    boundary = uuid.uuid4().hex
+    parts = [
+        '--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)
+        for k, v in fields
+    ]
+    parts.append(
+        '--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\n" % (boundary, filename)
+    )
+    prefix = "".join(parts).encode()
+    suffix = ("\r\n--%s--\r\n" % boundary).encode()
+
+    stream = getattr(file_obj, "stream", file_obj)
+    stream.seek(0, os.SEEK_END)
+    file_size = stream.tell()
+    stream.seek(0)
+    total_len = len(prefix) + file_size + len(suffix)
+
+    target = parsed.path + ("?" + parsed.query if parsed.query else "")
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
+    try:
+        conn.putrequest("POST", target)
+        conn.putheader("Content-Type", "multipart/form-data; boundary=" + boundary)
+        conn.putheader("Content-Length", str(total_len))
+        conn.endheaders()
+        conn.send(prefix)
+        while True:
+            chunk = stream.read(chunk_size)
+            if not chunk:
+                break
+            conn.send(chunk)
+        conn.send(suffix)
+        resp = conn.getresponse()
+        body = resp.read(2_000_000)
+        if 300 <= resp.status < 400:
+            raise ValueError("Принтер вернул перенаправление — отклонено.")
+        if resp.status >= 400:
+            raise urllib.error.HTTPError(base + path, resp.status, resp.reason, resp.headers, None)
+        return json.loads(body or b"{}").get("result")
+    finally:
+        conn.close()
+
+
 PRINT_FILE = re.compile(r'[^/\\"\x00-\x1f][^\\"\x00-\x1f]{0,199}\.(gcode|gco|gcode\.3mf)', re.I)  # имя файла на принтере, без «..», «/» в начале, кавычек и переводов строк
 
 
@@ -422,14 +484,14 @@ def printer_control(cfg):
     if not f or ".." in name or not PRINT_FILE.fullmatch(name):
         raise ValueError("Выберите файл .gcode или .gcode.3mf.")
     start = bool(request.form.get("start"))
-    boundary = uuid.uuid4().hex
-    head = "".join('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (boundary, k, v)
-                   for k, v in (("root", "gcodes"), ("print", "true" if start else "false")))
-    # shortcut: файл целиком в памяти (G-code обычно десятки МБ); стримить, если пойдут файлы в сотни МБ
-    body = (head + '--%s\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\n'
-            "Content-Type: application/octet-stream\r\n\r\n" % (boundary, name)).encode() + f.read() \
-        + ("\r\n--%s--\r\n" % boundary).encode()
-    moonraker_post("/server/files/upload", body, "multipart/form-data; boundary=" + boundary, cfg=cfg, timeout=300)
+    moonraker_upload(
+        "/server/files/upload",
+        f,
+        name,
+        fields=(("root", "gcodes"), ("print", "true" if start else "false")),
+        cfg=cfg,
+        timeout=300,
+    )
     return ("Файл «%s» загружен, печать запущена." if start else "Файл «%s» загружен на принтер.") % name
 
 

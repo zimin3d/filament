@@ -277,3 +277,73 @@ def test_conflict_names_deleted_spool():
     assert sync.describe(a, "spools", "f" * 32, {"number": "4", "material": "PETG", "color_name": "белый"}) \
         == "№4 PETG белый (удалена на сервере)"
     assert sync.describe(a, "usage", "e" * 32, {"spool_id": sid_uid}) == "№9 PLA синий — расход (удалена на сервере)"
+
+
+def test_sync_apply_begin_immediate_and_rollback(tmp_path):
+    """sync.apply(log=False) использует BEGIN IMMEDIATE и откатывает applying=1 при ошибке."""
+    db_file = str(tmp_path / "sync_tx.db")
+    db = sqlite3.connect(db_file)
+    try:
+        db.executescript(core.SCHEMA)
+        sync.setup(db)
+        db.commit()
+        assert not db.in_transaction
+
+        uid = "a" * 32
+        done, skipped = sync.apply(
+            db,
+            [{"t": "spools", "u": uid, "ts": 1.0, "row": {"manufacturer": "Test", "material": "PLA"}}],
+            log=False,
+        )
+        assert (done, skipped) == (1, 0)
+        assert not db.in_transaction
+        assert sync.state(db, "applying") is None
+        assert db.execute("SELECT COUNT(*) FROM sync_log WHERE uid = ?", (uid,)).fetchone()[0] == 0
+
+        # ошибка посередине — транзакция откатывается, applying=1 не остаётся в базе
+        class ExplodingDict(dict):
+            def items(self):
+                raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            sync.apply(
+                db,
+                [{"t": "spools", "u": "b" * 32, "ts": 2.0, "row": ExplodingDict(manufacturer="X", material="PLA")}],
+                log=False,
+            )
+        assert not db.in_transaction
+        assert sync.state(db, "applying") is None
+    finally:
+        db.close()
+
+
+def test_sync_file_magic_validation(admin, db):
+    """PUT /api/sync/file/<name> проверяет сигнатуру (magic bytes) по расширению файла."""
+    jpg_name = "a" * 32 + ".jpg"
+    png_name = "b" * 32 + ".png"
+    webp_name = "c" * 32 + ".webp"
+    gif_name = "d" * 32 + ".gif"
+    stl_name = "e" * 32 + ".stl"
+
+    assert sync.valid_file_bytes(jpg_name, b"\xff\xd8\xff\xe0rest")
+    assert not sync.valid_file_bytes(jpg_name, b"<html>not a jpeg</html>")
+    assert sync.valid_file_bytes(png_name, b"\x89PNG\r\n\x1a\nrest")
+    assert not sync.valid_file_bytes(png_name, b"\xff\xd8\xffwrong")
+    assert sync.valid_file_bytes(webp_name, b"RIFF\x00\x00\x00\x00WEBPdata")
+    assert not sync.valid_file_bytes(webp_name, b"RIFF\x00\x00\x00\x00WAVEdata")
+    assert sync.valid_file_bytes(gif_name, b"GIF89adata")
+    assert sync.valid_file_bytes(stl_name, b"\x00" * 80 + (1).to_bytes(4, "little") + b"\x00" * 50)
+    assert sync.valid_file_bytes(stl_name, b"solid cube\n  facet normal 0 0 1\nendsolid\n")
+    assert not sync.valid_file_bytes(stl_name, b"not an stl file")
+
+    # интеграционная проверка PUT /api/sync/file/<name>
+    filament.update_config(sync_token="tok")
+    db.execute("INSERT INTO spools (manufacturer, material, photo) VALUES ('X', 'PLA', ?)", (jpg_name,))
+    db.commit()
+    headers = {"Authorization": "Bearer tok"}
+    bad = admin.put("/api/sync/file/" + jpg_name, data=b"<html>evil</html>", headers=headers)
+    assert bad.status_code == 400
+    assert not os.path.exists(os.path.join(filament.UPLOAD_DIR, jpg_name))
+    ok = admin.put("/api/sync/file/" + jpg_name, data=jpeg().read(), headers=headers)
+    assert ok.status_code == 200 and ok.get_json()["ok"] is True
+    assert os.path.exists(os.path.join(filament.UPLOAD_DIR, jpg_name))

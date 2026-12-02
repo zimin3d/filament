@@ -219,3 +219,39 @@ def test_security_and_edge_cases(admin, anon, monkeypatch):
     # маленькая этикетка с длинным URL не падает с ValueError
     png = labelpng.render("https://example.com/" + "a" * 120, [("PLA", 0.3)], width_mm=20, height_mm=10)
     assert png.startswith(PNG)
+
+
+def test_moonraker_upload_streams_in_chunks(printer):
+    """moonraker_upload стримит файл чанками с точным Content-Length, без чтения целиком в память."""
+    import io
+    import sys
+
+    vp = sys.modules["views.printer"]
+    payload = b"G1 X1 Y2 Z3\n" * 2000  # ~24 КБ -> несколько чанков по 4 КБ
+
+    class TrackingStream(io.BytesIO):
+        def __init__(self, data):
+            super().__init__(data)
+            self.read_sizes = []
+
+        def read(self, size=-1):
+            assert size is not None and size > 0, "ожидается потоковое чтение чанками"
+            self.read_sizes.append(size)
+            return super().read(size)
+
+    Moonraker.posts.clear()
+    stream = TrackingStream(payload)
+    cfg = {"printer_host": "127.0.0.1", "printer_port": printer}
+    res = vp.moonraker_upload(
+        "/server/files/upload",
+        stream,
+        "benchy.gcode",
+        fields=(("root", "gcodes"), ("print", "true")),
+        cfg=cfg,
+        chunk_size=4096,
+    )
+    assert res == "ok"
+    assert len(stream.read_sizes) >= 6 and all(s == 4096 for s in stream.read_sizes)
+    path, raw = Moonraker.posts[-1]
+    assert path == "/server/files/upload"
+    assert b'filename="benchy.gcode"' in raw and payload in raw

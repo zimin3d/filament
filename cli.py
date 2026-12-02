@@ -14,8 +14,20 @@ from getpass import getpass
 import importer
 import notify
 from werkzeug.security import generate_password_hash
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
+from core import (
+    BASE_DIR,
+    CONFIG_PATH,
+    IMPORT_DIR,
+    THUMB_DIR,
+    UPLOAD_DIR,
+    admin_users,
+    app,
+    clean_password,
+    get_db,
+    load_config,
+    save_config,
+)
+from logic import UNDO_DAYS, apply_import, digest_text, fetch_to_tmp, plan_import, saved_mapping
 
 def ask_password(title):
     pw = clean_password(getpass("Новый пароль %s: " % title))

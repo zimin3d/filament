@@ -5,12 +5,107 @@
 """
 import os
 import re
+import sqlite3
 import sys
 
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
-from cli import *  # noqa: F401,F403
-import views  # noqa: F401,E402  — регистрирует маршруты
+from cli import (
+    ask_password,
+    cleanup,
+    cli_cleanup,
+    cli_notify,
+    cli_offsite_setup,
+    cli_printer_token,
+    cli_set_password,
+    cli_set_telegram,
+    cli_sync,
+    notify,
+    remove_admin,
+    set_admin,
+    telegram,
+)
+from core import (
+    CONFIG_PATH,
+    DATA_DIR,
+    DB_PATH,
+    IMPORT_DIR,
+    LOGIN_MAX_FAILS,
+    MATERIALS,
+    THUMB_DIR,
+    UPLOAD_DIR,
+    admin_users,
+    app,
+    get_db,
+    grams_to_meters,
+    init_app,
+    init_db,
+    load_config,
+    pw_version,
+    save_config,
+    update_config,
+)
+from logic import (
+    COLOR_NEAR,
+    agent_module,
+    base_material,
+    color_distance,
+    find_profile,
+    maintenance_status,
+    parse_duration,
+    printer_hours,
+    qr_svg,
+    saved_mapping,
+    slicer_accuracy,
+)
+import views
+
+__all__ = [
+    "COLOR_NEAR",
+    "CONFIG_PATH",
+    "DATA_DIR",
+    "DB_PATH",
+    "IMPORT_DIR",
+    "LOGIN_MAX_FAILS",
+    "MATERIALS",
+    "THUMB_DIR",
+    "UPLOAD_DIR",
+    "admin_users",
+    "agent_module",
+    "app",
+    "ask_password",
+    "base_material",
+    "cleanup",
+    "cli_cleanup",
+    "cli_notify",
+    "cli_offsite_setup",
+    "cli_printer_token",
+    "cli_set_password",
+    "cli_set_telegram",
+    "cli_sync",
+    "color_distance",
+    "find_profile",
+    "get_db",
+    "grams_to_meters",
+    "init_app",
+    "init_db",
+    "load_config",
+    "maintenance_status",
+    "notify",
+    "parse_duration",
+    "printer_hours",
+    "pw_version",
+    "qr_svg",
+    "remove_admin",
+    "save_config",
+    "saved_mapping",
+    "set_admin",
+    "slicer_accuracy",
+    "sqlite3",
+    "telegram",
+    "update_config",
+    "views",
+]
+
+init_app()
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["set-password"]:

@@ -224,3 +224,53 @@ def test_printer_info_hidden_from_guests(anon, admin):
     assert 'href="/printer"' not in html and 'href="/jobs"' not in html and ">Принтер<" not in html
     html = admin.get("/").get_data(as_text=True)
     assert 'href="/printer"' in html and 'href="/jobs"' in html
+
+
+def test_update_config_multiprocess_locking(tmp_path):
+    """Межпроцессная блокировка update_config не теряет ключи при одновременной записи из разных процессов."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    data_dir = str(tmp_path / "mp-data")
+    os.makedirs(data_dir, exist_ok=True)
+    script = (
+        "import sys, core\n"
+        "wid = sys.argv[1]\n"
+        "for i in range(10):\n"
+        "    core.update_config(**{f'w{wid}_{i}': i})\n"
+    )
+    env = dict(os.environ, FILAMENT_DATA=data_dir)
+    procs = [subprocess.Popen([sys.executable, "-c", script, str(w)], cwd=root, env=env) for w in range(4)]
+    for p in procs:
+        assert p.wait(timeout=30) == 0
+    with open(os.path.join(data_dir, "config.json"), encoding="utf-8") as f:
+        cfg = json.load(f)
+    for w in range(4):
+        for i in range(10):
+            assert cfg.get(f"w{w}_{i}") == i
+
+
+def test_core_import_has_no_disk_side_effects(tmp_path):
+    """Импорт core не создаёт config.json и filament.db до явного вызова init_app()."""
+    import os
+    import subprocess
+    import sys
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    data_dir = str(tmp_path / "cold-data")
+    env = dict(os.environ, FILAMENT_DATA=data_dir)
+    r = subprocess.run([sys.executable, "-c", "import core"], cwd=root, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert not os.path.exists(os.path.join(data_dir, "config.json"))
+    assert not os.path.exists(os.path.join(data_dir, "filament.db"))
+
+
+def test_static_asset_cache_busting(anon):
+    """base.html подключает style.css и app.js с параметром версии ?v=<hash>."""
+    import re
+    html = anon.get("/").get_data(as_text=True)
+    assert re.search(r'/static/style\.css\?v=[0-9a-f]{8}', html)
+    assert re.search(r'/static/app\.js\?v=[0-9a-f]{8}', html)

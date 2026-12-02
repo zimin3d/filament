@@ -578,7 +578,7 @@ def test_bulk_edit(admin, db):
 def test_enough(admin, anon, db):
     opened = add_spool(admin, number="1", material="PETG", color_name="Чёрный", opened_date="2026-01-01")
     small = add_spool(admin, number="2", material="CR-PETG", color_name="черный матовый")
-    big = add_spool(admin, number="3", material="PETG", color_name="черный")
+    add_spool(admin, number="3", material="PETG", color_name="черный")
     add_spool(admin, number="4", material="PLA", color_name="черный")
     add_spool(admin, number="5", material="PETG", color_name="белый")
     tight = add_spool(admin, number="6", material="PETG", color_name="черный")
@@ -818,8 +818,8 @@ def test_label_png_for_niimbot(admin, anon):
 
 
 def test_cfs_plan(admin, anon, db):
-    red_opened = add_spool(admin, number="1", material="PETG", color_name="красный", opened_date="2026-01-01")
-    red_cfs = add_spool(admin, number="2", material="PETG", color_name="красный", alert="НЕ ЛЕЗЕТ В CMS")
+    add_spool(admin, number="1", material="PETG", color_name="красный", opened_date="2026-01-01")
+    add_spool(admin, number="2", material="PETG", color_name="красный", alert="НЕ ЛЕЗЕТ В CMS")
     add_spool(admin, number="3", material="PETG", color_name="белый")
     add_spool(admin, number="4", material="PLA", color_name="белый")
     small_white = add_spool(admin, number="5", material="PETG", color_name="белый")

@@ -8,8 +8,10 @@ import secrets
 import sqlite3
 import tempfile
 import threading
+from contextlib import closing, contextmanager
 from datetime import date
 from functools import wraps
+import time
 
 from flask import Flask, abort, flash, g, has_request_context, redirect, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -219,10 +221,48 @@ def load_config(fresh=False):
 _cfg_lock = threading.Lock()
 
 
+@contextmanager
+def _config_file_lock():
+    """Межпроцессная блокировка config.json (fcntl.flock на POSIX, msvcrt.locking на Windows)."""
+    lock_dir = os.path.dirname(CONFIG_PATH) or "."
+    os.makedirs(lock_dir, exist_ok=True)
+    lock_path = CONFIG_PATH + ".lock"
+    with _cfg_lock, open(lock_path, "a+b") as lf:
+        if os.name == "nt":
+            import msvcrt
+            # Windows блокирует конкретный байт; убеждаемся, что файл не пустой
+            lf.seek(0, os.SEEK_END)
+            if lf.tell() == 0:
+                lf.write(b"\0")
+                lf.flush()
+            deadline = time.monotonic() + 15.0
+            while True:
+                lf.seek(0)
+                try:
+                    msvcrt.locking(lf.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.02)
+            try:
+                yield
+            finally:
+                lf.seek(0)
+                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
 def update_config(**changes):
     """Правка config поверх свежего с диска (после долгих сетевых вызовов не затирает чужие правки).
     None — удалить ключ. Возвращает сохранённый config."""
-    with _cfg_lock:
+    with _config_file_lock():
         cfg = load_config(fresh=True)
         for k, v in changes.items():
             if v is None:
@@ -243,10 +283,7 @@ def save_config(cfg):
         g._cfg = copy.deepcopy(cfg)
 
 
-config = load_config()
-
 app = Flask(__name__)
-app.secret_key = config["secret_key"]
 app.config.update(
     MAX_CONTENT_LENGTH=15 * 1024 * 1024,
     MAX_FORM_PARTS=10000,  # таблица быстрого заполнения — много полей
@@ -257,6 +294,25 @@ app.config.update(
 )
 # nginx передаёт X-Forwarded-Proto/Host/Prefix — приложение живёт под /filament
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
+
+_asset_versions = {}
+
+
+def asset_url(filename):
+    """url_for('static', filename=..., v=<короткий хэш>) для сброса кэша браузера/PWA после обновлений."""
+    ver = _asset_versions.get(filename)
+    if ver is None:
+        path = os.path.join(BASE_DIR, "static", filename)
+        try:
+            with open(path, "rb") as f:
+                ver = hashlib.sha256(f.read()).hexdigest()[:8]
+        except OSError:
+            ver = ""
+        _asset_versions[filename] = ver
+    return url_for("static", filename=filename, v=ver) if ver else url_for("static", filename=filename)
+
+
+app.jinja_env.globals["asset_url"] = asset_url
 
 
 # --- база данных ------------------------------------------------------------
@@ -281,7 +337,7 @@ def close_db(exc):
 
 def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as db:
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
         db.execute("PRAGMA journal_mode = WAL")
         db.executescript(SCHEMA)
         cols = {r[1] for r in db.execute("PRAGMA table_info(spools)")}
@@ -323,7 +379,12 @@ def init_db():
         sync.setup(db)
 
 
-init_db()
+def init_app():
+    """Загружает конфигурацию (secret_key) и инициализирует БД. Вызывается точкой входа, а не при импорте core."""
+    cfg = load_config()
+    app.secret_key = cfg["secret_key"]
+    init_db()
+    return app
 
 
 # --- авторизация и CSRF -----------------------------------------------------

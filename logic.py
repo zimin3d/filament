@@ -16,7 +16,25 @@ from markupsafe import Markup
 
 import importer
 import stlpreview
-from core import *  # noqa: F401,F403
+from core import (
+    ALLOWED_PHOTO_EXT,
+    BASE_DIR,
+    IMPORT_DIR,
+    MATERIALS,
+    PHONE,
+    PHOTO_MAX_SIDE,
+    THUMB_DIR,
+    UPLOAD_DIR,
+    app,
+    csrf_token,
+    current_user,
+    default_tare,
+    get_db,
+    has_request_context,
+    is_admin,
+    load_config,
+    spool_view,
+)
 
 @app.context_processor
 def inject_globals():

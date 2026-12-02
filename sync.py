@@ -110,11 +110,16 @@ def export(db, after, up_to=None):
 def apply(db, changes, newer_after=None, log=True, conflicts=None):
     """Применяет изменения с другого устройства. newer_after (на сервере) — seq, который телефон уже видел:
     строку, изменённую здесь позже этого и позже, чем на телефоне, не трогаем.
-    log=False (на телефоне) — применённое не попадает в журнал, чтобы не уйти обратно.
+    log=False (на телефоне) — применённое не попадает в журнал, чтобы не уйти обратно;
+    оборачивается в BEGIN IMMEDIATE, чтобы параллельная запись с телефона не прошла при applying=1.
     conflicts — список, куда добавить (таблица, uid, строка с другого устройства), где победило изменение здесь.
     Возвращает (применено, пропущено)."""
     order = {t: i for i, t in enumerate(TABLES)}
     done = skipped = 0
+    started_tx = False
+    if not log and not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+        started_tx = True
     if not log:
         set_state(db, "applying", 1)
     try:
@@ -155,8 +160,17 @@ def apply(db, changes, newer_after=None, log=True, conflicts=None):
                 except sqlite3.IntegrityError:  # та же запись (имя шаблона, профиль…) заведена на обоих
                     db.execute("INSERT OR REPLACE " + sql, list(row.values()) + [uid])
             done += 1
-    finally:
+    except Exception:
+        if started_tx:
+            db.rollback()
+        raise
+    else:
         if not log:
+            db.execute("DELETE FROM sync_state WHERE k = 'applying'")
+        if started_tx:
+            db.commit()
+    finally:
+        if not log and not started_tx:
             db.execute("DELETE FROM sync_state WHERE k = 'applying'")
     return done, skipped
 
@@ -212,6 +226,30 @@ def referenced_files(db):
     for t, col in FILE_COLUMNS.items():
         names.update(r[0] for r in db.execute("SELECT %s FROM %s WHERE %s IS NOT NULL" % (col, t, col)))
     return {n for n in names if FILE_RE.fullmatch(n or "")}
+
+
+def valid_file_bytes(name, data):
+    """Проверяет сигнатуру (magic bytes) файла синхронизации по его расширению."""
+    m = FILE_RE.fullmatch(name or "")
+    if not m or not data:
+        return False
+    ext = m.group(1)
+    if ext in ("jpg", "jpeg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if ext == "png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == "webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if ext == "gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if ext == "stl":
+        if len(data) >= 84:
+            n = int.from_bytes(data[80:84], "little")
+            if n > 0 and len(data) == 84 + 50 * n:
+                return True
+        head = data[:4096].lstrip()
+        return head.startswith(b"solid") and (b"facet" in data[:65536] or b"vertex" in data[:65536])
+    return False
 
 
 def missing_files(db, upload_dir):

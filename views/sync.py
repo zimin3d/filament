@@ -12,8 +12,8 @@ import uuid
 
 from flask import abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
+from core import PHONE, UPLOAD_DIR, admin_required, app, get_db, load_config, update_config
+from logic import changelog, parse_changelog, version_key
 import sync
 
 SYNC_TIMEOUT = 60
@@ -103,10 +103,13 @@ def api_sync_file(name):
     # принимаем только файлы, на которые ссылаются записи и которых ещё нет
     if os.path.exists(path) or name not in sync.referenced_files(get_db()):
         return jsonify(ok=True, skipped=True)
+    data = request.get_data()
+    if not sync.valid_file_bytes(name, data):
+        return jsonify(ok=False, error="неверный формат файла"), 400
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex[:8])
     with open(tmp, "wb") as f:
-        f.write(request.get_data())
+        f.write(data)
     os.replace(tmp, path)
     return jsonify(ok=True)
 
@@ -151,12 +154,18 @@ def _run_sync(transport):
     after = int(sync.state(db, "server_seq", 0))
     if after == 0 and not db.execute("SELECT 1 FROM spools LIMIT 1").fetchone():
         # новое устройство: свои стартовые профили/регламент не нужны — всё придёт с сервера
-        sync.set_state(db, "applying", 1)
-        for t in reversed(sync.TABLES):
-            db.execute("DELETE FROM %s" % t)
-        db.execute("DELETE FROM sync_log")
-        db.execute("DELETE FROM sync_state WHERE k = 'applying'")
-        db.commit()
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        try:
+            sync.set_state(db, "applying", 1)
+            for t in reversed(sync.TABLES):
+                db.execute("DELETE FROM %s" % t)
+            db.execute("DELETE FROM sync_log")
+            db.execute("DELETE FROM sync_state WHERE k = 'applying'")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
     local_after = int(sync.state(db, "local_seq", 0))
     local_mark = sync.last_seq(db)
     mine = sync.export(db, local_after, up_to=local_mark)

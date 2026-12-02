@@ -5,8 +5,22 @@ import re
 from flask import abort, flash, redirect, render_template, request, send_from_directory, session, url_for
 
 from werkzeug.security import check_password_hash
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
+from core import (
+    BASE_DIR,
+    LOGIN_WINDOW_MIN,
+    PHONE,
+    admin_required,
+    admin_users,
+    app,
+    clean_password,
+    load_config,
+    login_blocked,
+    login_failed,
+    pw_version,
+    safe_next,
+    update_config,
+)
+from logic import NOTIFY_THRESHOLD, digest_text
 
 @app.route("/sw.js")
 def service_worker():

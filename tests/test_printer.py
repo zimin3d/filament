@@ -98,9 +98,12 @@ HISTORY = {"result": {"count": 4, "jobs": [
 
 def test_import_history(admin, db):
     import io
-    up = lambda **extra: admin.post("/import-history", data=dict(
-        {"csrf": "t", "history": (io.BytesIO(json.dumps(HISTORY).encode()), "history.json")}, **extra),
-        content_type="multipart/form-data")
+    def up(**extra):
+        return admin.post(
+            "/import-history",
+            data=dict({"csrf": "t", "history": (io.BytesIO(json.dumps(HISTORY).encode()), "history.json")}, **extra),
+            content_type="multipart/form-data",
+        )
     sid = add_spool(admin)
     with filament.app.app_context():
         base = filament.printer_hours()

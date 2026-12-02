@@ -7,8 +7,21 @@ from datetime import date
 from flask import Response, abort, flash, redirect, render_template, request, url_for
 
 import labelpng
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
+from core import admin_required, app, get_db, is_admin, load_config, ru_date, spool_view, update_config
+from logic import (
+    CFS_MAX_SLOTS,
+    ENOUGH_RESERVE,
+    EXPORT_COLUMNS,
+    LABEL_SIZES,
+    SORTS,
+    base_material,
+    cfs_plan,
+    filtered_spools,
+    price_comparison,
+    qr_svg,
+    slicer_accuracy,
+    valid_hex,
+)
 
 @app.route("/stock")
 def stock():
@@ -292,7 +305,8 @@ def enough():
                 fit.append(s)
             elif s["weight_left"] >= grams * 0.7:
                 close.append(s)
-        order = lambda s: (s["status"] != "opened", s["weight_left"])
+        def order(s):
+            return (s["status"] != "opened", s["weight_left"])
         fit.sort(key=order)
         close.sort(key=lambda s: -s["weight_left"])
     materials = sorted({base_material(r[0]) for r in get_db().execute("SELECT DISTINCT material FROM spools")})

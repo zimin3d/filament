@@ -4,8 +4,8 @@ import os
 from flask import abort, flash, redirect, render_template, request, send_from_directory, url_for
 
 import importer
-from core import *  # noqa: F401,F403
-from logic import *  # noqa: F401,F403
+from core import IMPORT_DIR, admin_required, app, load_config, update_config
+from logic import apply_import, fetch_to_tmp, plan_import, saved_mapping
 
 # --- импорт из Google Таблиц / CSV -------------------------------------------
 

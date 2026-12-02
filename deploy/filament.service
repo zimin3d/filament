@@ -11,7 +11,7 @@ Environment=FILAMENT_DATA=/var/lib/filament/data
 Environment=HOME=/var/lib/filament
 # Код принадлежит @OWNER@ — __pycache__ сервис создать не может и не должен
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=@APP_DIR@/venv/bin/gunicorn --workers 2 --threads 4 --timeout 60 --bind 127.0.0.1:8080 app:app
+ExecStart=@APP_DIR@/venv/bin/gunicorn --workers 2 --threads 4 --timeout 310 --bind 127.0.0.1:8080 app:app
 # sudo systemctl reload filament — gunicorn перезапускает воркеры с новым кодом
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure

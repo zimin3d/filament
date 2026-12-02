@@ -1,9 +1,7 @@
-import re
-
 from werkzeug.security import generate_password_hash
 
 import app as filament
-from conftest import ADMIN_PW, add_spool, flashes
+from conftest import ADMIN_PW, add_spool
 
 FAST = "pbkdf2:sha256:1000"
 

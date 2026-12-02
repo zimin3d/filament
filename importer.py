@@ -431,7 +431,8 @@ def guess_by_values(values):
     values = [v for v in values if v]
     if not values:
         return ""
-    share = lambda pred: sum(1 for v in values if pred(v)) / len(values)
+    def share(pred):
+        return sum(1 for v in values if pred(v)) / len(values)
     if share(lambda v: re.fullmatch(r"[\d\s.,]+\s*(₽|р\.?|руб\.?)?", v, re.I)) > .8 and \
             share(lambda v: "₽" in v or "руб" in v.lower()) > .3:
         return "price"
